@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2
+
+- Reports the hub's health to StayBeam: Home Assistant and OS versions,
+  storage, Bluetooth adapters and backups.
+- Turns on Home Assistant's own daily backups (kept on the hub, the last 7,
+  encrypted) and backs up now when the owner asks in StayBeam. The backup key
+  stays in Home Assistant.
+- Updates itself from StayBeam even when Home Assistant has no update entity
+  for it, with Home Assistant's own update command for this app.
+
 ## 0.3.1
 
 - Pairs new Matter devices (in their box, or reset) over Bluetooth from the

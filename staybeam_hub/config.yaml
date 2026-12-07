@@ -7,7 +7,7 @@
 # Assistant offers its updates; StayBeam's "Update hub" starts one through
 # Home Assistant's own update entity for this app.
 name: StayBeam Hub
-version: "0.3.1"
+version: "0.3.2"
 slug: staybeam_hub
 description: Connects this Home Assistant to StayBeam (outbound HTTPS only).
 url: https://github.com/ecomtraders/staybeam-hub

@@ -292,6 +292,41 @@ export class HomeAssistantClient {
     return this.request("matter/set_wifi_credentials", { network_name: ssid, password });
   }
 
+  /** A read from the Supervisor, through Home Assistant (health: versions, disk, this app). */
+  supervisorApi(endpoint, { method = "get", timeoutSeconds = 30 } = {}) {
+    return this.request("supervisor/api", { endpoint, method, timeout: timeoutSeconds }, { timeoutMs: (timeoutSeconds + 10) * 1000 });
+  }
+
+  /**
+   * Updates this app the way Home Assistant's own Settings do (used when Home
+   * Assistant has no update entity for it). It restarts this app, so the
+   * answer usually never arrives.
+   */
+  updateApp(slug) {
+    return this.request("hassio/update/addon", { addon: slug, backup: false }, { timeoutMs: 600_000 });
+  }
+
+  backupInfo() {
+    return this.request("backup/info");
+  }
+
+  backupConfig() {
+    return this.request("backup/config/info");
+  }
+
+  backupAgents() {
+    return this.request("backup/agents/info");
+  }
+
+  backupConfigUpdate(changes) {
+    return this.request("backup/config/update", changes);
+  }
+
+  /** A backup now, with the automatic backups' settings (where, what, encryption). */
+  backupNow() {
+    return this.request("backup/generate_with_automatic_settings", {}, { timeoutMs: 60_000 });
+  }
+
   async registryDevices() {
     const list = await this.request("config/device_registry/list");
     return (Array.isArray(list) ? list : []).map((device) => ({

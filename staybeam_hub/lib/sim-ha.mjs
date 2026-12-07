@@ -7,7 +7,10 @@
 // locks are never operated without approval.
 
 /** The StayBeam Hub app version the simulated Supervisor reports as installed. */
-export const SIM_APP_VERSION = "0.3.1";
+export const SIM_APP_VERSION = "0.3.2";
+/** This app in the simulated Supervisor (as installed from the StayBeam Hub repository). */
+export const SIM_APP_SLUG = "e2df96a7_staybeam_hub";
+export const SIM_APP_HOSTNAME = "e2df96a7-staybeam-hub";
 /** A pairing code the simulated Matter app accepts (a Tapo S505 switch). */
 export const SIM_MATTER_CODE = "3497-011-2332";
 /** A well-formed pairing code whose device no longer listens (its pairing window closed). */
@@ -104,6 +107,96 @@ export class SimulatedHomeAssistant {
     // How many looks at Matter's "installing its app" step before it moves on
     // (more than one look from the hub, as with the real install).
     this.matterInstallPolls = 11;
+    // The Supervisor as the hub sees it through Home Assistant (health, this app).
+    this.supervised = true;
+    this.supervisorApp = { slug: SIM_APP_SLUG, hostname: SIM_APP_HOSTNAME, installed: SIM_APP_VERSION, latest: SIM_APP_VERSION };
+    this.disk = { total: 57.8, used: 7.1 };
+    // Home Assistant's backups (none, and not set up, as on a new hub).
+    this.backupState = {
+      config: {
+        agents: {},
+        automatic_backups_configured: false,
+        create_backup: { agent_ids: [], include_addons: null, include_all_addons: false, include_database: true, include_folders: null, name: null, password: null },
+        last_attempted_automatic_backup: null,
+        last_completed_automatic_backup: null,
+        retention: { copies: null, days: null },
+        schedule: { days: [], recurrence: "never", time: null },
+      },
+      backups: [],
+      failNext: false,
+    };
+  }
+
+  /** Test control: Home Assistant has made no update entity for this app (seen on a real Pi). */
+  hideAppUpdateEntity() {
+    this.home.states = this.home.states.filter((row) => row.entity_id !== "update.staybeam_hub_update");
+    this.home.entities = this.home.entities.filter((row) => row.entity_id !== "update.staybeam_hub_update");
+  }
+
+  /** A read from the simulated Supervisor (only what the hub asks for). */
+  async supervisorApi(endpoint) {
+    if (!this.connected) throw new Error("not connected");
+    if (!this.supervised) throw new Error("Unknown command.");
+    if (endpoint === "/info") return { supervisor: "2026.12.0", homeassistant: "2026.12.0", hassos: "18.5", machine: "raspberrypi5-64", arch: "aarch64" };
+    if (endpoint === "/host/info") return { disk_total: this.disk.total, disk_used: this.disk.used, disk_free: Math.round((this.disk.total - this.disk.used) * 10) / 10, chassis: "embedded" };
+    const app = this.supervisorApp;
+    if (endpoint === `/addons/${app.slug}/info`) return { name: "StayBeam Hub", slug: app.slug, hostname: app.hostname, version: app.installed, version_latest: app.latest, update_available: app.latest !== app.installed };
+    throw new Error("App does not exist");
+  }
+
+  /** Home Assistant's own update command for an app (what its Settings use). */
+  async updateApp(slug) {
+    if (!this.connected) throw new Error("not connected");
+    this.calls.push({ domain: "hassio", service: "update_addon", data: { addon: slug }, entityId: null });
+    if (slug !== this.supervisorApp.slug) throw new Error("App does not exist");
+    this.supervisorApp.installed = this.supervisorApp.latest;
+    return null;
+  }
+
+  async backupInfo() {
+    const b = this.backupState;
+    return structuredClone({
+      agent_errors: {},
+      backups: b.backups,
+      last_attempted_automatic_backup: b.config.last_attempted_automatic_backup,
+      last_completed_automatic_backup: b.config.last_completed_automatic_backup,
+      next_automatic_backup: b.config.schedule.recurrence === "never" ? null : new Date(Date.now() + 12 * 3600_000).toISOString(),
+      state: "idle",
+    });
+  }
+
+  async backupConfig() {
+    return { config: structuredClone(this.backupState.config) };
+  }
+
+  async backupAgents() {
+    return { agents: [{ agent_id: "hassio.local", name: "local" }] };
+  }
+
+  async backupConfigUpdate(changes) {
+    const config = this.backupState.config;
+    this.calls.push({ domain: "backup", service: "config_update", data: { ...changes, create_backup: changes.create_backup ? { ...changes.create_backup, password: changes.create_backup.password ? "(set)" : undefined } : undefined }, entityId: null });
+    if (changes.create_backup) config.create_backup = { ...config.create_backup, ...changes.create_backup };
+    if (changes.retention) config.retention = { ...config.retention, ...changes.retention };
+    if (changes.schedule) config.schedule = { ...config.schedule, ...changes.schedule };
+    if (typeof changes.automatic_backups_configured === "boolean") config.automatic_backups_configured = changes.automatic_backups_configured;
+    return null;
+  }
+
+  /** A backup with the automatic settings; it "finishes" at once (or fails, as asked). */
+  async backupNow() {
+    const b = this.backupState;
+    if (b.config.create_backup.agent_ids.length === 0) throw new Error("Invalid agent selected");
+    const at = new Date().toISOString();
+    b.config.last_attempted_automatic_backup = at;
+    if (b.failNext) {
+      b.failNext = false;
+      return { backup_job_id: "simjob-failed" };
+    }
+    b.config.last_completed_automatic_backup = at;
+    const agents = Object.fromEntries(b.config.create_backup.agent_ids.map((id) => [id, { protected: Boolean(b.config.create_backup.password), size: 48_234_496 }]));
+    b.backups.push({ backup_id: `simbackup${b.backups.length + 1}`, name: `Automatic backup ${SIM_APP_VERSION}`, date: at, agents, with_automatic_settings: true, failed_agent_ids: [] });
+    return { backup_job_id: `simjob${b.backups.length}` };
   }
 
   onDisconnect(handler) {
@@ -144,7 +237,8 @@ export class SimulatedHomeAssistant {
 
   /** Test control: a new StayBeam Hub app version appears in the repository. */
   releaseApp(version) {
-    this.setState("update.staybeam_hub_update", "on", { latest_version: version });
+    this.supervisorApp.latest = version;
+    if (this.state("update.staybeam_hub_update")) this.setState("update.staybeam_hub_update", "on", { latest_version: version });
   }
 
   /** Test control: Home Assistant goes away (and stays away until restore()). */
@@ -201,6 +295,7 @@ export class SimulatedHomeAssistant {
         return set("closed");
       case "update.install":
         // The Supervisor installs the new version (the real one restarts the app).
+        this.supervisorApp.installed = row.attributes.latest_version;
         return set("off", { installed_version: row.attributes.latest_version, in_progress: false });
       default:
         throw new Error(`service ${domain}.${service} not simulated`);
@@ -223,7 +318,11 @@ export class SimulatedHomeAssistant {
     if (!this.setupSim) {
       this.setupSim = {
         next: 1,
-        entries: [{ entry_id: "simentrysun01", domain: "sun", title: "Sun", state: "loaded", source: "import" }],
+        entries: [
+          { entry_id: "simentrysun01", domain: "sun", title: "Sun", state: "loaded", source: "import" },
+          // The hub's own Bluetooth adapter (Home Assistant finds it by itself).
+          { entry_id: "simentrybt01", domain: "bluetooth", title: "Bluetooth adapter", state: "loaded", source: "integration_discovery" },
+        ],
         flows: new Map([
           ["01SIMBONDFLOW000000000001", { flow_id: "01SIMBONDFLOW000000000001", handler: "bond", step_id: "confirm", context: { source: "zeroconf", title_placeholders: { name: "ZZBOND00001", host: "192.168.1.28" } } }],
           ["01SIMIPPFLOW0000000000001", { flow_id: "01SIMIPPFLOW0000000000001", handler: "ipp", step_id: "zeroconf_confirm", context: { source: "zeroconf", title_placeholders: { name: "Office printer" } } }],

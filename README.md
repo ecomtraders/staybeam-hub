@@ -13,4 +13,4 @@ ports), signs everything it sends and carries out only what StayBeam allows.
 
 See [the app's documentation](staybeam_hub/DOCS.md) and [changes](staybeam_hub/CHANGELOG.md).
 
-Current version: 0.3.1.
+Current version: 0.3.2.

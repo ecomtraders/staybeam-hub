@@ -40,12 +40,14 @@ export const SETUP_BRANDS = Object.freeze({
   matter: { name: "Matter", about: "Matter switches, plugs and lights (e.g. Tapo S505): scan their Matter QR code or type their pairing code" },
 });
 
-export const SETUP_KINDS = Object.freeze(["flow_start", "flow_show", "flow_step", "flow_abort", "flow_ignore", "unignore", "zigbee_permit", "set_area", "matter_commission", "matter_wifi", "hub_update"]);
+export const SETUP_KINDS = Object.freeze(["flow_start", "flow_show", "flow_step", "flow_abort", "flow_ignore", "unignore", "zigbee_permit", "set_area", "matter_commission", "matter_wifi", "hub_update", "backup_enable", "backup_now"]);
 
 /** First companion version that adds Matter devices and updates itself from StayBeam. */
 export const MATTER_COMPANION_VERSION = "0.3.0";
 /** First companion version that pairs new Matter devices over Bluetooth (keeps the Wi-Fi for them). */
 export const MATTER_BLUETOOTH_COMPANION_VERSION = "0.3.1";
+/** First companion version that reports its health and turns on and runs backups. */
+export const HEALTH_COMPANION_VERSION = "0.3.2";
 
 // Matter pairing codes (shared with the browser; see matter-code.mjs).
 export { decodeMatterQr, encodeMatterQr, normalizeMatterCode, validateMatterWifi, verhoeffValid } from "./matter-code.mjs";
@@ -90,6 +92,11 @@ export function supportsMatter(companionVersion) {
 /** True when a companion version pairs new Matter devices over Bluetooth (their printed QR code). */
 export function supportsMatterBluetooth(companionVersion) {
   return versionAtLeast(companionVersion, MATTER_BLUETOOTH_COMPANION_VERSION);
+}
+
+/** True when a companion version reports its health and runs backups from StayBeam. */
+export function supportsHubHealth(companionVersion) {
+  return versionAtLeast(companionVersion, HEALTH_COMPANION_VERSION);
 }
 
 // ------------------------------------------------------------- signing
@@ -205,7 +212,9 @@ export function validateSetupParams(kind, params) {
     case "matter_wifi":
       return p.sealed && typeof p.sealed === "object" && Object.keys(p).length === 1 ? { ok: true } : { ok: false, reason: "invalid Wi-Fi request" };
     case "hub_update":
-      return Object.keys(p).length === 0 ? { ok: true } : { ok: false, reason: "invalid update request" };
+    case "backup_enable":
+    case "backup_now":
+      return Object.keys(p).length === 0 ? { ok: true } : { ok: false, reason: "invalid request" };
     default:
       return { ok: false, reason: "unknown setup kind" };
   }
@@ -409,7 +418,7 @@ export function describeFlow(raw, { domain, resources = null, brand = null } = {
   }
 }
 
-const RESULT_TYPES = new Set(["form", "menu", "create_entry", "abort", "progress", "unsupported", "aborted", "ignored", "unignored", "pairing", "area_set", "commissioned", "updating", "wifi_set"]);
+const RESULT_TYPES = new Set(["form", "menu", "create_entry", "abort", "progress", "unsupported", "aborted", "ignored", "unignored", "pairing", "area_set", "commissioned", "updating", "wifi_set", "backup_on", "backup_started"]);
 const VERSION_PATTERN = /^[0-9][0-9A-Za-z.+-]{0,30}$/;
 const FIELD_KINDS = new Set(["text", "password", "number", "boolean", "select", "multi_select", "constant"]);
 
@@ -510,5 +519,42 @@ export function cleanSetupInfo(raw) {
       updating: raw.app?.updating === true,
       updatable: raw.app?.updatable === true,
     },
+    health: cleanHealth(raw.health),
+  };
+}
+
+/** The hub's health (app 0.3.2+): versions, disk, Bluetooth, backups. Bounded; nothing else. */
+function cleanHealth(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const version = (value) => (typeof value === "string" && /^[0-9A-Za-z][0-9A-Za-z.+-]{0,30}$/.test(value) ? value : null);
+  const gb = (value) => (typeof value === "number" && Number.isFinite(value) && value >= 0 && value < 1e6 ? Math.round(value * 10) / 10 : null);
+  const ms = (value) => (Number.isFinite(value) && value > 1e12 && value < 1e13 ? Math.round(value) : null);
+  const count = (value, max) => (Number.isInteger(value) && value >= 0 && value <= max ? value : null);
+  const disk = raw.disk && typeof raw.disk === "object" && gb(raw.disk.totalGb) ? { totalGb: gb(raw.disk.totalGb), usedGb: gb(raw.disk.usedGb), freeGb: gb(raw.disk.freeGb) } : null;
+  const backups = raw.backups && typeof raw.backups === "object"
+    ? {
+        automatic: raw.backups.automatic === true,
+        encrypted: raw.backups.encrypted === true,
+        copies: count(raw.backups.copies, 1000),
+        state: typeof raw.backups.state === "string" && /^[a-z_]{1,30}$/.test(raw.backups.state) ? raw.backups.state : null,
+        lastCompleted: ms(raw.backups.lastCompleted),
+        lastAttempted: ms(raw.backups.lastAttempted),
+        next: ms(raw.backups.next),
+        count: count(raw.backups.count, 100_000) ?? 0,
+        lastSize: Number.isInteger(raw.backups.lastSize) && raw.backups.lastSize >= 0 && raw.backups.lastSize < 1e13 ? raw.backups.lastSize : null,
+        failed: raw.backups.failed === true,
+      }
+    : null;
+  return {
+    ha: {
+      core: version(raw.ha?.core),
+      supervisor: version(raw.ha?.supervisor),
+      os: version(raw.ha?.os),
+      machine: typeof raw.ha?.machine === "string" && /^[a-z0-9_-]{1,40}$/i.test(raw.ha.machine) ? raw.ha.machine : null,
+    },
+    disk,
+    bluetooth: { adapters: count(raw.bluetooth?.adapters, 20) ?? 0 },
+    backups,
+    checkedAt: ms(raw.checkedAt),
   };
 }

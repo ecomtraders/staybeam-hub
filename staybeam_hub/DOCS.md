@@ -36,6 +36,14 @@ That Wi-Fi is kept only in this app's storage. For Bluetooth pairing, turn on
 the Matter Server app's **ble_proxy** option (it uses Home Assistant's
 Bluetooth).
 
+## Health and backups
+
+StayBeam shows this hub's health: versions, storage, Bluetooth, devices that
+stopped answering, and backups. From StayBeam the owner can turn on Home
+Assistant's own daily backups (kept here, the last 7, encrypted) and back up
+now. The encryption key stays in Home Assistant: Settings, System, Backups
+shows it; keep a copy if you will ever restore on new hardware.
+
 ## Reinstalling or moving to new hardware
 
 In StayBeam: **Hubs → the hub → Reconnect** gives a one-time code that

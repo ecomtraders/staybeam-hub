@@ -17,6 +17,7 @@ import {
   validateSetupParams,
   verifySetup,
 } from "./setup-core.mjs";
+import { enableBackupChanges } from "./hub-health.mjs";
 
 const INFO_REFRESH_MS = 30_000;
 const TRANSLATIONS_TTL_MS = 10 * 60_000;
@@ -52,11 +53,13 @@ export class HubSetup {
    *   deliverLater?: ((result: any) => void) | null,
    *   appStatus?: () => ({ entityId: string | null, installed: string | null, latest: string | null, inProgress?: boolean } | null),
    *   store?: { matterWifi?: { ssid: string, password: string } | null, setMatterWifi?: (wifi: { ssid: string, password: string } | null) => void } | null,
+   *   health?: { snapshot: any, due: () => boolean, refresh: () => Promise<any>, soon: (ms?: number) => void } | null,
    * }} options
    */
-  constructor({ ha, logger = console, now = () => Date.now(), sleep, knownDevice = () => false, deliverLater = null, appStatus = () => null, store = null }) {
+  constructor({ ha, logger = console, now = () => Date.now(), sleep, knownDevice = () => false, deliverLater = null, appStatus = () => null, store = null, health = null }) {
     this.ha = ha;
     this.store = store;
+    this.health = health;
     this.logger = logger;
     this.now = now;
     this.sleep = sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -94,6 +97,7 @@ export class HubSetup {
   async refreshInfo() {
     this.refreshedAt = this.now();
     if (!this.available) return;
+    if (this.health?.due()) await this.health.refresh().catch(() => undefined);
     const [progress, entries, areas] = await Promise.all([this.ha.flowProgress(), this.ha.configEntries(), this.ha.areas()]);
     const discovered = [];
     for (const flow of Array.isArray(progress) ? progress : []) {
@@ -119,6 +123,7 @@ export class HubSetup {
       zigbee: { ready: list.some((entry) => entry?.domain === "zha" && entry.state === "loaded"), pairingUntil },
       matter: { ready: list.some((entry) => entry?.domain === "matter" && entry.state === "loaded"), adding: Boolean(this.commissioning), wifi: Boolean(this.store?.matterWifi) },
       app: this.appInfo(),
+      health: this.health?.snapshot ?? null,
     });
     this.infoText = JSON.stringify(this.info);
   }
@@ -131,7 +136,8 @@ export class HubSetup {
       installed: app.installed ?? null,
       latest: app.latest ?? null,
       updating: Boolean(app.inProgress || this.updateRequested),
-      updatable: Boolean(app.entityId),
+      // Through its update entity, or (without one) Home Assistant's own update command.
+      updatable: Boolean(app.entityId || app.slug),
     };
   }
 
@@ -358,11 +364,32 @@ export class HubSetup {
         }
         case "hub_update": {
           const app = this.appStatus?.() ?? null;
-          if (!app?.entityId) return fail("This hub was not installed from the StayBeam Hub repository, so it cannot update itself. Install it from the repository once.");
+          if (!app?.entityId && !app?.slug) return fail("This hub was not installed from the StayBeam Hub repository, so it cannot update itself. Install it from the repository once.");
           if (!app.latest || app.latest === app.installed) return fail(`The StayBeam Hub app is up to date (${app.installed ?? "unknown"}).`);
-          this.updateRequested = app.entityId;
+          // Its update entity, or else Home Assistant's own update command for this app.
+          this.updateRequested = app.entityId ?? `app:${app.slug}`;
           this.logger.info?.(`[staybeam-hub] update to ${app.latest} requested from StayBeam.`);
           return ok({ type: "updating", title: `Updating the StayBeam Hub app to ${app.latest}`, message: `From ${app.installed ?? "unknown"} to ${app.latest}. The hub restarts and is back in about a minute.` });
+        }
+        case "backup_enable": {
+          // Home Assistant's own daily backups, kept on the hub (see enableBackupChanges).
+          const [config, agents] = await Promise.all([this.ha.backupConfig(), this.ha.backupAgents()]);
+          const changes = enableBackupChanges(config, agents);
+          if (!changes) return fail("Home Assistant has no place on this hub to keep backups.");
+          await this.ha.backupConfigUpdate(changes);
+          this.health?.soon(0);
+          this.logger.info?.("[staybeam-hub] daily backups turned on from StayBeam.");
+          return ok({ type: "backup_on", title: "Daily backups on", message: `Home Assistant backs up the hub every day and keeps the last ${changes.retention.copies} on the hub.` });
+        }
+        case "backup_now": {
+          const config = await this.ha.backupConfig();
+          const agentIds = config?.config?.create_backup?.agent_ids;
+          if (!Array.isArray(agentIds) || agentIds.length === 0) return fail("Turn on daily backups first.");
+          await this.ha.backupNow();
+          // Read again shortly (and every minute while Home Assistant is still at it).
+          this.health?.soon(20_000);
+          this.logger.info?.("[staybeam-hub] backup started from StayBeam.");
+          return ok({ type: "backup_started", title: "Backing up the hub", message: "Home Assistant is backing up the hub. It takes a few minutes; the hub's health shows it when it is done." });
         }
         default:
           return fail("refused: unknown setup kind");

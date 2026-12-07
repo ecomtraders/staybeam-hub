@@ -22,8 +22,9 @@ import {
 } from "./protocol-core.mjs";
 import { buildInventory, domainOf, inventoryHash, stateUpdate } from "./inventory.mjs";
 import { HubSetup } from "./hub-setup.mjs";
+import { HubHealth } from "./hub-health.mjs";
 
-export const COMPANION_VERSION = "0.3.1";
+export const COMPANION_VERSION = "0.3.2";
 /** Home Assistant's name for this app (its update entity carries it as "title"). */
 export const APP_TITLE = "StayBeam Hub";
 
@@ -102,6 +103,8 @@ export class StayBeamHub {
     this.pendingSetupResults = [];
     this.forceSetupInfo = true;
     this.appUpdate = null;
+    // Versions, disk, Bluetooth, backups; and this app in the Supervisor (updates without an update entity).
+    this.health = new HubHealth({ ha, logger, now, ...(this.config.hostname ? { hostname: this.config.hostname } : {}) });
     this.setup = new HubSetup({
       ha,
       logger,
@@ -114,9 +117,22 @@ export class StayBeamHub {
         this.refreshInventory().catch(() => undefined);
         this.wake?.();
       },
-      appStatus: () => (this.appUpdate ? { ...this.appUpdate } : { entityId: null, installed: COMPANION_VERSION, latest: null, inProgress: false }),
+      appStatus: () => this.appStatus(),
       store,
+      health: this.health,
     });
+  }
+
+  /**
+   * This app's versions and how to update it: its update entity in Home
+   * Assistant, or else its own record in the Supervisor (Home Assistant's
+   * update command then installs the update).
+   */
+  appStatus() {
+    if (this.appUpdate) return { ...this.appUpdate, slug: null };
+    const self = this.health.selfApp;
+    if (self) return { entityId: null, slug: self.slug, installed: self.installed ?? COMPANION_VERSION, latest: self.latest, inProgress: false };
+    return { entityId: null, slug: null, installed: COMPANION_VERSION, latest: null, inProgress: false };
   }
 
   log(level, message) {
@@ -320,8 +336,14 @@ export class StayBeamHub {
     if (updateAfterSync) {
       this.setup.updateRequested = null;
       this.log("info", "starting the StayBeam Hub app update (Home Assistant installs it and restarts this app).");
-      // Only this app's own update entity; Home Assistant asks the Supervisor to update it.
-      this.ha.callService("update", "install", {}, updateAfterSync).catch((error) => this.log("warn", `app update: ${error instanceof Error ? error.message : "error"}`));
+      const failed = (error) => this.log("warn", `app update: ${error instanceof Error ? error.message : "error"}`);
+      if (updateAfterSync.startsWith("app:")) {
+        // No update entity: Home Assistant's own update command, for this app only.
+        this.ha.updateApp(updateAfterSync.slice(4)).catch(failed);
+      } else {
+        // Only this app's own update entity; Home Assistant asks the Supervisor to update it.
+        this.ha.callService("update", "install", {}, updateAfterSync).catch(failed);
+      }
     }
     if (setupInfo) {
       this.setup.markSent(setupInfo.text);
