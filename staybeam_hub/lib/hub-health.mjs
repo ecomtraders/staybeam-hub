@@ -1,11 +1,10 @@
-// Hub health: what StayBeam shows on the hub's health page, read from the
-// Supervisor (through Home Assistant, which this app reaches as an
-// administrator) and from Home Assistant's own backups. It also finds this app
-// in the Supervisor, so the app can update itself even when Home Assistant has
-// made no update entity for it (seen on a real Pi until the Supervisor
-// integration was reloaded).
+// Hub health: what StayBeam shows on the hub's health page, read from Home
+// Assistant's own System Health report (its versions, the OS, disk total and
+// used) and its backups, plus this app's own record in the Supervisor (its
+// version and the newest one: a read every app may make). No Supervisor API
+// permission: the Supervisor refuses supervisor/… and hassio/… commands from
+// apps, and this app asks for neither.
 import { randomBytes } from "node:crypto";
-import { hostname as osHostname } from "node:os";
 
 /** How often the health snapshot is read again (and right after a backup). */
 export const HEALTH_REFRESH_MS = 10 * 60_000;
@@ -20,9 +19,35 @@ const time = (value) => {
 };
 const gigabytes = (value) => (typeof value === "number" && Number.isFinite(value) && value >= 0 && value < 1e6 ? Math.round(value * 10) / 10 : null);
 
-/** This app's slug, from its container's hostname (the Supervisor names it after the slug). */
-export function appSlugFromHostname(name) {
-  return typeof name === "string" && /^[a-z0-9][a-z0-9-]{2,62}$/.test(name) ? name.replace(/-/g, "_") : null;
+/**
+ * The facts StayBeam shows, from Home Assistant's System Health report:
+ * "homeassistant" (version) and its Supervisor integration ("hassio": host
+ * OS, Supervisor version, disk total and used as "57.8 GB", board). Values
+ * that failed or are missing are left out.
+ * @param {any} report
+ * @param {string | null} [fallbackVersion] Home Assistant's version from its sign-in, if the report lacks it.
+ */
+export function systemHealthFacts(report, fallbackVersion = null) {
+  const core = report?.homeassistant?.info ?? {};
+  const hassio = report?.hassio?.info ?? {};
+  const text = (value) => (typeof value === "string" ? value.trim() : null);
+  const number = (value) => {
+    const match = /^(\d+(?:\.\d+)?)\s*GB$/i.exec(text(value) ?? "");
+    return match ? gigabytes(Number(match[1])) : null;
+  };
+  const os = /(\d+(?:\.\d+)+)\s*$/.exec(text(hassio.host_os) ?? "")?.[1] ?? null;
+  const total = number(hassio.disk_total);
+  const used = number(hassio.disk_used);
+  return {
+    ha: {
+      // Home Assistant OS reports "core-2026.12.0".
+      core: version(text(core.version)?.replace(/^core-/, "") ?? null) ?? version(fallbackVersion),
+      supervisor: version(text(hassio.supervisor_version)?.replace(/^supervisor-/, "") ?? null),
+      os: version(os),
+      machine: /^[a-z0-9_-]{1,40}$/i.test(text(hassio.board) ?? "") ? text(hassio.board) : null,
+    },
+    disk: total ? { totalGb: total, usedGb: used, freeGb: used !== null ? gigabytes(total - used) : null } : null,
+  };
 }
 
 /**
@@ -92,17 +117,18 @@ export function enableBackupChanges(configInfo, agentsInfo, newKey = () => rando
 
 export class HubHealth {
   /**
-   * @param {{ ha: any, logger?: any, now?: () => number, hostname?: string }} options
+   * @param {{ ha: any, logger?: any, now?: () => number }} options
    */
-  constructor({ ha, logger = console, now = () => Date.now(), hostname = osHostname() }) {
+  constructor({ ha, logger = console, now = () => Date.now() }) {
     this.ha = ha;
     this.logger = logger;
     this.now = now;
-    this.hostname = hostname;
-    this.slug = appSlugFromHostname(hostname);
     /** @type {Record<string, any> | null} */
     this.snapshot = null;
-    /** @type {{ slug: string, installed: string | null, latest: string | null } | null} */
+    /**
+     * This app in the Supervisor (installed from a repository unless repository is "local").
+     * @type {{ slug: string, installed: string | null, latest: string | null, repository: string | null } | null}
+     */
     this.selfApp = null;
     this.checkedAt = 0;
     /** @type {Promise<any> | null} */
@@ -136,26 +162,20 @@ export class HubHealth {
         return Promise.resolve(null);
       }
     };
-    const [info, host, self, backups, backupConfig, entries] = await Promise.all([
-      quietly(() => ha.supervisorApi("/info")),
-      quietly(() => ha.supervisorApi("/host/info")),
-      this.slug ? quietly(() => ha.supervisorApi(`/addons/${this.slug}/info`)) : Promise.resolve(null),
+    const [report, self, backups, backupConfig, entries] = await Promise.all([
+      quietly(() => ha.systemHealth()),
+      quietly(() => ha.selfAppInfo()),
       quietly(() => ha.backupInfo()),
       quietly(() => ha.backupConfig()),
       quietly(() => ha.configEntries()),
     ]);
-    // Only this app: the Supervisor's record must carry this container's hostname and name.
-    this.selfApp = self && self.hostname === this.hostname && self.name === APP_NAME ? { slug: this.slug, installed: version(self.version), latest: version(self.version_latest) } : null;
+    this.selfApp =
+      self && self.name === APP_NAME && typeof self.slug === "string"
+        ? { slug: self.slug, installed: version(self.version), latest: version(self.version_latest), repository: typeof self.repository === "string" ? self.repository : null }
+        : null;
     const adapters = (Array.isArray(entries) ? entries : []).filter((entry) => entry?.domain === "bluetooth" && entry.state === "loaded").length;
-    const total = gigabytes(host?.disk_total);
     this.snapshot = {
-      ha: {
-        core: version(info?.homeassistant) ?? version(ha.version),
-        supervisor: version(info?.supervisor),
-        os: version(info?.hassos),
-        machine: typeof info?.machine === "string" && /^[a-z0-9_-]{1,40}$/i.test(info.machine) ? info.machine : null,
-      },
-      disk: total ? { totalGb: total, usedGb: gigabytes(host.disk_used), freeGb: gigabytes(host.disk_free) } : null,
+      ...systemHealthFacts(report, ha.version),
       bluetooth: { adapters },
       backups: backups || backupConfig ? backupSummary(backups, backupConfig) : null,
       checkedAt: this.now(),

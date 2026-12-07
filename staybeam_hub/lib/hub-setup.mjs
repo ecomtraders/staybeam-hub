@@ -51,7 +51,7 @@ export class HubSetup {
    *   sleep?: (ms: number) => Promise<unknown>,
    *   knownDevice?: (haDeviceId: string) => boolean,
    *   deliverLater?: ((result: any) => void) | null,
-   *   appStatus?: () => ({ entityId: string | null, installed: string | null, latest: string | null, inProgress?: boolean } | null),
+   *   appStatus?: () => ({ entityId: string | null, installed: string | null, latest: string | null, inProgress?: boolean, managed?: boolean } | null),
    *   store?: { matterWifi?: { ssid: string, password: string } | null, setMatterWifi?: (wifi: { ssid: string, password: string } | null) => void } | null,
    *   health?: { snapshot: any, due: () => boolean, refresh: () => Promise<any>, soon: (ms?: number) => void } | null,
    * }} options
@@ -131,13 +131,15 @@ export class HubSetup {
   /** What StayBeam is told about this app: versions, and whether StayBeam can start its update. */
   appInfo() {
     const app = this.appStatus?.() ?? null;
-    if (!app) return { installed: null, latest: null, updating: false, updatable: false };
+    if (!app) return { installed: null, latest: null, updating: false, updatable: false, managed: false };
     return {
       installed: app.installed ?? null,
       latest: app.latest ?? null,
       updating: Boolean(app.inProgress || this.updateRequested),
-      // Through its update entity, or (without one) Home Assistant's own update command.
-      updatable: Boolean(app.entityId || app.slug),
+      // Through its update entity in Home Assistant.
+      updatable: Boolean(app.entityId),
+      // Installed from a repository (Home Assistant manages its updates), not by hand.
+      managed: Boolean(app.entityId || app.managed),
     };
   }
 
@@ -364,10 +366,15 @@ export class HubSetup {
         }
         case "hub_update": {
           const app = this.appStatus?.() ?? null;
-          if (!app?.entityId && !app?.slug) return fail("This hub was not installed from the StayBeam Hub repository, so it cannot update itself. Install it from the repository once.");
+          if (!app?.entityId) {
+            return fail(
+              app?.managed
+                ? "Home Assistant has not offered this app's update yet; the hub asked it to refresh. Try again in a minute."
+                : "This hub was not installed from the StayBeam Hub repository, so it cannot update itself. Install it from the repository once.",
+            );
+          }
           if (!app.latest || app.latest === app.installed) return fail(`The StayBeam Hub app is up to date (${app.installed ?? "unknown"}).`);
-          // Its update entity, or else Home Assistant's own update command for this app.
-          this.updateRequested = app.entityId ?? `app:${app.slug}`;
+          this.updateRequested = app.entityId;
           this.logger.info?.(`[staybeam-hub] update to ${app.latest} requested from StayBeam.`);
           return ok({ type: "updating", title: `Updating the StayBeam Hub app to ${app.latest}`, message: `From ${app.installed ?? "unknown"} to ${app.latest}. The hub restarts and is back in about a minute.` });
         }

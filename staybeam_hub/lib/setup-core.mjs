@@ -518,6 +518,8 @@ export function cleanSetupInfo(raw) {
       latest: typeof raw.app?.latest === "string" && VERSION_PATTERN.test(raw.app.latest) ? raw.app.latest : null,
       updating: raw.app?.updating === true,
       updatable: raw.app?.updatable === true,
+      // Installed from the StayBeam Hub repository (not by hand); Home Assistant manages its updates.
+      managed: raw.app?.managed === true || raw.app?.updatable === true,
     },
     health: cleanHealth(raw.health),
   };

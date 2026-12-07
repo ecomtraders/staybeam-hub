@@ -56,4 +56,6 @@ working at once.
 StayBeam shows this app's version and, when there is a new one, **Update
 hub**. StayBeam asks the hub, which asks Home Assistant to install it; the app
 restarts and is back in about a minute. Updates can also be installed here
-like any other app.
+like any other app. If Home Assistant has not listed this app's update yet,
+the hub asks it to refresh its Supervisor integration (at most every 6
+hours); the app needs no Supervisor permission for any of this.

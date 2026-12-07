@@ -8,6 +8,8 @@
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const PING_EVERY_MS = 30_000;
+/** Commands the Supervisor's proxy refuses from apps (supervisor/…, hassio/…). */
+export const BLOCKED_COMMAND = /^(?:supervisor|hassio)\//;
 
 export class HomeAssistantClient {
   constructor({ url, token, restUrl = null, logger = console, WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch }) {
@@ -139,6 +141,9 @@ export class HomeAssistantClient {
   }
 
   request(type, payload = {}, { timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+    // The Supervisor refuses these from an app (they act with Home Assistant's own
+    // Supervisor rights); never sent, so a mistake shows here and not on a hub.
+    if (BLOCKED_COMMAND.test(String(type))) return Promise.reject(new Error(`${type} is not allowed for an app`));
     if (!this.connected || !this.ws) return Promise.reject(new Error("not connected to Home Assistant"));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
@@ -292,18 +297,64 @@ export class HomeAssistantClient {
     return this.request("matter/set_wifi_credentials", { network_name: ssid, password });
   }
 
-  /** A read from the Supervisor, through Home Assistant (health: versions, disk, this app). */
-  supervisorApi(endpoint, { method = "get", timeoutSeconds = 30 } = {}) {
-    return this.request("supervisor/api", { endpoint, method, timeout: timeoutSeconds }, { timeoutMs: (timeoutSeconds + 10) * 1000 });
+  /**
+   * Home Assistant's System Health report (its "System information"): per
+   * integration, values such as Home Assistant's version and, from its
+   * Supervisor integration, the OS, disk total and used. Slow values arrive
+   * as updates until "finish"; whatever arrived by the time limit is returned.
+   */
+  systemHealth({ timeoutMs = 20_000 } = {}) {
+    if (!this.connected || !this.ws) return Promise.reject(new Error("not connected to Home Assistant"));
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const report = {};
+      let timer = null;
+      const finish = () => {
+        clearTimeout(timer);
+        this.subscriptions.delete(id);
+        resolve(report);
+      };
+      timer = setTimeout(finish, timeoutMs);
+      this.subscriptions.set(id, (event) => {
+        if (event?.type === "initial" && event.data && typeof event.data === "object") Object.assign(report, event.data);
+        else if (event?.type === "update" && typeof event.domain === "string" && typeof event.key === "string") {
+          const domain = (report[event.domain] ??= { info: {} });
+          domain.info ??= {};
+          domain.info[event.key] = event.success ? event.data : { type: "failed" };
+        } else if (event?.type === "finish") finish();
+      });
+      this.pending.set(id, {
+        resolve: () => undefined,
+        reject: (error) => {
+          clearTimeout(timer);
+          this.subscriptions.delete(id);
+          reject(error);
+        },
+        timer: undefined,
+      });
+      this.ws.send(JSON.stringify({ id, type: "system_health/info" }));
+    });
   }
 
   /**
-   * Updates this app the way Home Assistant's own Settings do (used when Home
-   * Assistant has no update entity for it). It restarts this app, so the
-   * answer usually never arrives.
+   * This app's own record in the Supervisor (name, slug, version, newest
+   * version, repository): a read every app may make, with no Supervisor API
+   * permission. Only as an app on Home Assistant OS; null elsewhere.
    */
-  updateApp(slug) {
-    return this.request("hassio/update/addon", { addon: slug, backup: false }, { timeoutMs: 600_000 });
+  async selfAppInfo() {
+    if (!this.restUrl?.startsWith("http://supervisor/")) return null;
+    const response = await this.fetch("http://supervisor/addons/self/info", {
+      headers: { authorization: `Bearer ${this.token}` },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`the Supervisor answered ${response.status}`);
+    const json = await response.json().catch(() => null);
+    return json?.data ?? null;
+  }
+
+  /** Asks Home Assistant to reload one integration entry (its Supervisor integration, see hub-core). */
+  reloadConfigEntry(entryId) {
+    return this.request("call_service", { domain: "homeassistant", service: "reload_config_entry", service_data: { entry_id: entryId } });
   }
 
   backupInfo() {

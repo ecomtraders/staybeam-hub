@@ -7,10 +7,9 @@
 // locks are never operated without approval.
 
 /** The StayBeam Hub app version the simulated Supervisor reports as installed. */
-export const SIM_APP_VERSION = "0.3.2";
+export const SIM_APP_VERSION = "0.3.3";
 /** This app in the simulated Supervisor (as installed from the StayBeam Hub repository). */
 export const SIM_APP_SLUG = "e2df96a7_staybeam_hub";
-export const SIM_APP_HOSTNAME = "e2df96a7-staybeam-hub";
 /** A pairing code the simulated Matter app accepts (a Tapo S505 switch). */
 export const SIM_MATTER_CODE = "3497-011-2332";
 /** A well-formed pairing code whose device no longer listens (its pairing window closed). */
@@ -109,7 +108,8 @@ export class SimulatedHomeAssistant {
     this.matterInstallPolls = 11;
     // The Supervisor as the hub sees it through Home Assistant (health, this app).
     this.supervised = true;
-    this.supervisorApp = { slug: SIM_APP_SLUG, hostname: SIM_APP_HOSTNAME, installed: SIM_APP_VERSION, latest: SIM_APP_VERSION };
+    this.supervisorApp = { slug: SIM_APP_SLUG, installed: SIM_APP_VERSION, latest: SIM_APP_VERSION };
+    this.hiddenAppEntity = null;
     this.disk = { total: 57.8, used: 7.1 };
     // Home Assistant's backups (none, and not set up, as on a new hub).
     this.backupState = {
@@ -127,29 +127,56 @@ export class SimulatedHomeAssistant {
     };
   }
 
-  /** Test control: Home Assistant has made no update entity for this app (seen on a real Pi). */
+  /**
+   * Test control: Home Assistant has made no update entity for this app (seen
+   * on a real Pi). Reloading its Supervisor integration brings it back.
+   */
   hideAppUpdateEntity() {
-    this.home.states = this.home.states.filter((row) => row.entity_id !== "update.staybeam_hub_update");
-    this.home.entities = this.home.entities.filter((row) => row.entity_id !== "update.staybeam_hub_update");
+    const isApp = (row) => row.entity_id === "update.staybeam_hub_update";
+    this.hiddenAppEntity = { state: this.home.states.find(isApp), entity: this.home.entities.find(isApp) };
+    this.home.states = this.home.states.filter((row) => !isApp(row));
+    this.home.entities = this.home.entities.filter((row) => !isApp(row));
   }
 
-  /** A read from the simulated Supervisor (only what the hub asks for). */
-  async supervisorApi(endpoint) {
+  /** Home Assistant's System Health report (what its "System information" shows). */
+  async systemHealth() {
     if (!this.connected) throw new Error("not connected");
-    if (!this.supervised) throw new Error("Unknown command.");
-    if (endpoint === "/info") return { supervisor: "2026.12.0", homeassistant: "2026.12.0", hassos: "18.5", machine: "raspberrypi5-64", arch: "aarch64" };
-    if (endpoint === "/host/info") return { disk_total: this.disk.total, disk_used: this.disk.used, disk_free: Math.round((this.disk.total - this.disk.used) * 10) / 10, chassis: "embedded" };
+    const report = { homeassistant: { info: { version: this.supervised ? "core-2026.12.0" : "2026.12.0", installation_type: this.supervised ? "Home Assistant OS" : "Home Assistant Container" } } };
+    if (this.supervised) {
+      report.hassio = {
+        info: {
+          host_os: "Home Assistant OS 18.5",
+          supervisor_version: "supervisor-2026.12.0",
+          disk_total: `${this.disk.total} GB`,
+          disk_used: `${this.disk.used} GB`,
+          board: "rpi5-64",
+          healthy: true,
+        },
+      };
+    }
+    return report;
+  }
+
+  /** This app's own record in the Supervisor (any app may read its own). */
+  async selfAppInfo() {
+    if (!this.supervised) return null;
     const app = this.supervisorApp;
-    if (endpoint === `/addons/${app.slug}/info`) return { name: "StayBeam Hub", slug: app.slug, hostname: app.hostname, version: app.installed, version_latest: app.latest, update_available: app.latest !== app.installed };
-    throw new Error("App does not exist");
+    return { name: "StayBeam Hub", slug: app.slug, version: app.installed, version_latest: app.latest, update_available: app.latest !== app.installed, repository: "e2df96a7" };
   }
 
-  /** Home Assistant's own update command for an app (what its Settings use). */
-  async updateApp(slug) {
+  /** homeassistant.reload_config_entry: reloading the Supervisor integration makes the app's update entity again. */
+  async reloadConfigEntry(entryId) {
     if (!this.connected) throw new Error("not connected");
-    this.calls.push({ domain: "hassio", service: "update_addon", data: { addon: slug }, entityId: null });
-    if (slug !== this.supervisorApp.slug) throw new Error("App does not exist");
-    this.supervisorApp.installed = this.supervisorApp.latest;
+    this.calls.push({ domain: "homeassistant", service: "reload_config_entry", data: { entry_id: entryId }, entityId: null });
+    const entry = this.setupState().entries.find((row) => row.entry_id === entryId);
+    if (!entry) throw new Error("Config entry not found");
+    if (entry.domain === "hassio" && this.hiddenAppEntity?.state) {
+      const app = this.supervisorApp;
+      this.home.states.push({ ...this.hiddenAppEntity.state, state: app.latest !== app.installed ? "on" : "off", attributes: { ...this.hiddenAppEntity.state.attributes, installed_version: app.installed, latest_version: app.latest } });
+      if (this.hiddenAppEntity.entity) this.home.entities.push(this.hiddenAppEntity.entity);
+      this.hiddenAppEntity = null;
+      this.notifyRegistry();
+    }
     return null;
   }
 
@@ -322,6 +349,8 @@ export class SimulatedHomeAssistant {
           { entry_id: "simentrysun01", domain: "sun", title: "Sun", state: "loaded", source: "import" },
           // The hub's own Bluetooth adapter (Home Assistant finds it by itself).
           { entry_id: "simentrybt01", domain: "bluetooth", title: "Bluetooth adapter", state: "loaded", source: "integration_discovery" },
+          // Home Assistant's Supervisor integration (on Home Assistant OS).
+          { entry_id: "simentryhassio01", domain: "hassio", title: "Supervisor", state: "loaded", source: "system" },
         ],
         flows: new Map([
           ["01SIMBONDFLOW000000000001", { flow_id: "01SIMBONDFLOW000000000001", handler: "bond", step_id: "confirm", context: { source: "zeroconf", title_placeholders: { name: "ZZBOND00001", host: "192.168.1.28" } } }],

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.3
+
+- Hub health on Home Assistant OS: versions, OS and storage now come from
+  Home Assistant's System Health report, and this app's versions from its
+  own record in the Supervisor. 0.3.2 asked the Supervisor through Home
+  Assistant, which the Supervisor refuses for apps, so they were blank.
+- When Home Assistant has made no update entity for this app (seen on a
+  real Pi), the hub asks it to reload its Supervisor integration (at most
+  every 6 hours), so "Update hub" works. The update command from 0.3.2,
+  which the Supervisor also refuses, is gone.
+- Still no Supervisor API permission.
+
 ## 0.3.2
 
 - Reports the hub's health to StayBeam: Home Assistant and OS versions,
