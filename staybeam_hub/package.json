@@ -1,0 +1,13 @@
+{
+  "name": "staybeam-hub",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "StayBeam Hub companion: connects a local Home Assistant to StayBeam (outbound only).",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node staybeam-hub.mjs"
+  }
+}

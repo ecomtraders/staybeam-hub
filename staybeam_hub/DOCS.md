@@ -1,0 +1,41 @@
+# StayBeam Hub
+
+Connects this Home Assistant to StayBeam, so a rental's owner manages its
+devices from StayBeam only: lights, switches, fans, thermostats, sensors,
+locks and cameras, plus adding new devices (Bond, Zigbee, Matter and other
+brands StayBeam allows).
+
+## How it connects
+
+- **Outbound only.** The app opens no ports. It checks in with StayBeam over
+  HTTPS every few seconds; StayBeam never reaches into the house.
+- **Signed.** Every check-in, command and setup step is signed with this
+  hub's own key, expires within a minute and works once.
+- **Allowlist.** The app carries out only the actions StayBeam allows for each
+  kind of device. Real locks, pool heaters and water valves stay blocked
+  unless the owner separately approves them.
+- **Camera video stays in the house.** StayBeam never records or relays it.
+
+## Set up
+
+1. In StayBeam: **Smart Home → Hubs → Add a hub** and copy the code (shown
+   once, valid for 30 minutes).
+2. Here, open the app's **Configuration** tab: enter the StayBeam address and
+   the code, give the hub a name, leave "Allow real locks, pool heaters and
+   water valves" off, and save.
+3. Start the app. The hub shows as online in StayBeam within a few seconds,
+   with its devices.
+
+## Reinstalling or moving to new hardware
+
+In StayBeam: **Hubs → the hub → Reconnect** gives a one-time code that
+reconnects the same hub (its devices, rooms, settings and history stay). Enter
+it as the enrollment code in the new installation; the old installation stops
+working at once.
+
+## Updates
+
+StayBeam shows this app's version and, when there is a new one, **Update
+hub**. StayBeam asks the hub, which asks Home Assistant to install it; the app
+restarts and is back in about a minute. Updates can also be installed here
+like any other app.

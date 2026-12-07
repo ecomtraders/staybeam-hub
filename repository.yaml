@@ -1,0 +1,4 @@
+# Home Assistant app repository: the StayBeam Hub.
+name: StayBeam Hub
+url: https://github.com/ecomtraders/staybeam-hub
+maintainer: StayBeam

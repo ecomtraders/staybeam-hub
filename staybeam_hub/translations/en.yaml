@@ -1,0 +1,13 @@
+configuration:
+  staybeam_url:
+    name: StayBeam address
+    description: The StayBeam address this hub connects to (StayBeam shows it with the code).
+  enrollment_code:
+    name: Enrollment code
+    description: The one-time code from StayBeam (Smart Home → Hubs → Add a hub, or Reconnect for an existing hub). It works once.
+  hub_name:
+    name: Hub name
+    description: How this hub is named in StayBeam.
+  critical_control:
+    name: Allow real locks, pool heaters and water valves
+    description: Leave off. StayBeam operates these only after a separate approval.
