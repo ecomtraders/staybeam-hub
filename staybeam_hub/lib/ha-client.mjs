@@ -278,11 +278,18 @@ export class HomeAssistantClient {
   }
 
   /**
-   * Adds a Matter device that is already on the network, with the pairing
-   * code its own app shares ("network_only": no Bluetooth needed).
+   * Adds a Matter device with its pairing code: one already on the network
+   * (shared from its own app; network only), or a new one over Bluetooth
+   * (Home Assistant's Bluetooth through the Matter app; it joins the Wi-Fi
+   * given with matterSetWifi).
    */
-  matterCommission(code, { timeoutMs = 150_000 } = {}) {
-    return this.request("matter/commission", { code, network_only: true }, { timeoutMs });
+  matterCommission(code, { timeoutMs = 150_000, networkOnly = true } = {}) {
+    return this.request("matter/commission", { code, network_only: networkOnly }, { timeoutMs });
+  }
+
+  /** The Wi-Fi a new Matter device is given when it is paired over Bluetooth. */
+  matterSetWifi(ssid, password) {
+    return this.request("matter/set_wifi_credentials", { network_name: ssid, password });
   }
 
   async registryDevices() {

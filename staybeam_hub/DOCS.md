@@ -26,6 +26,16 @@ brands StayBeam allows).
 3. Start the app. The hub shows as online in StayBeam within a few seconds,
    with its devices.
 
+## Matter devices
+
+StayBeam adds Matter devices through this hub. A device already set up in its
+own app is added over the network with the code that app shares. A new device
+is paired from its printed QR code over Bluetooth, so the hub must be within
+about 10 m, and joins the private Wi-Fi the owner entered once in StayBeam.
+That Wi-Fi is kept only in this app's storage. For Bluetooth pairing, turn on
+the Matter Server app's **ble_proxy** option (it uses Home Assistant's
+Bluetooth).
+
 ## Reinstalling or moving to new hardware
 
 In StayBeam: **Hubs → the hub → Reconnect** gives a one-time code that

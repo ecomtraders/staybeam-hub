@@ -23,7 +23,7 @@ import {
 import { buildInventory, domainOf, inventoryHash, stateUpdate } from "./inventory.mjs";
 import { HubSetup } from "./hub-setup.mjs";
 
-export const COMPANION_VERSION = "0.3.0";
+export const COMPANION_VERSION = "0.3.1";
 /** Home Assistant's name for this app (its update entity carries it as "title"). */
 export const APP_TITLE = "StayBeam Hub";
 
@@ -115,6 +115,7 @@ export class StayBeamHub {
         this.wake?.();
       },
       appStatus: () => (this.appUpdate ? { ...this.appUpdate } : { entityId: null, installed: COMPANION_VERSION, latest: null, inProgress: false }),
+      store,
     });
   }
 

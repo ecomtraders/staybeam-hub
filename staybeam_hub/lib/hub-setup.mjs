@@ -11,6 +11,7 @@ import {
   isSetupBrand,
   normalizeMatterCode,
   openInput,
+  validateMatterWifi,
   translator,
   validateInput,
   validateSetupParams,
@@ -26,10 +27,14 @@ const PROGRESS_POLLS = 10;
 const MATTER_COMMISSION_TIMEOUT_MS = 150_000;
 
 /** Home Assistant's commissioning errors, in words an owner can act on. */
-function matterError(error) {
+function matterError(error, { bluetooth = false } = {}) {
   const message = error instanceof Error ? error.message : String(error ?? "error");
-  if (/timed out/i.test(message)) return "The device did not answer in time. Generate a new code in its app (codes last about 10 minutes) and try again.";
   if (/not set up/i.test(message)) return "Matter is not set up on this hub yet. Add Matter first.";
+  if (/no wi-?fi/i.test(message)) return "Enter the private Wi-Fi for new devices first (Matter, Wi-Fi for new devices).";
+  if (bluetooth) {
+    return "The hub could not pair the new device over Bluetooth. Keep the hub within about 10 m of the device, make sure it is new or reset (its light blinking), and try again.";
+  }
+  if (/timed out/i.test(message)) return "The device did not answer in time. Generate a new code in its app (codes last about 10 minutes) and try again.";
   return `Home Assistant could not add the device: ${message}`.replace(/[^\w .:,()'/%-]/g, "").slice(0, 200);
 }
 
@@ -46,10 +51,12 @@ export class HubSetup {
    *   knownDevice?: (haDeviceId: string) => boolean,
    *   deliverLater?: ((result: any) => void) | null,
    *   appStatus?: () => ({ entityId: string | null, installed: string | null, latest: string | null, inProgress?: boolean } | null),
+   *   store?: { matterWifi?: { ssid: string, password: string } | null, setMatterWifi?: (wifi: { ssid: string, password: string } | null) => void } | null,
    * }} options
    */
-  constructor({ ha, logger = console, now = () => Date.now(), sleep, knownDevice = () => false, deliverLater = null, appStatus = () => null }) {
+  constructor({ ha, logger = console, now = () => Date.now(), sleep, knownDevice = () => false, deliverLater = null, appStatus = () => null, store = null }) {
     this.ha = ha;
+    this.store = store;
     this.logger = logger;
     this.now = now;
     this.sleep = sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -110,7 +117,7 @@ export class HubSetup {
       ignored: brandEntries.filter((entry) => entry.source === "ignore").map((entry) => ({ entryId: entry.entry_id, domain: entry.domain, title: entry.title })),
       areas: (Array.isArray(areas) ? areas : []).map((area) => ({ areaId: area.area_id, name: area.name, icon: area.icon ?? null })),
       zigbee: { ready: list.some((entry) => entry?.domain === "zha" && entry.state === "loaded"), pairingUntil },
-      matter: { ready: list.some((entry) => entry?.domain === "matter" && entry.state === "loaded"), adding: Boolean(this.commissioning) },
+      matter: { ready: list.some((entry) => entry?.domain === "matter" && entry.state === "loaded"), adding: Boolean(this.commissioning), wifi: Boolean(this.store?.matterWifi) },
       app: this.appInfo(),
     });
     this.infoText = JSON.stringify(this.info);
@@ -128,13 +135,23 @@ export class HubSetup {
     };
   }
 
-  /** Adds a Matter device with its pairing code, then lists the devices it brought. */
-  async commission(code) {
+  /**
+   * Adds a Matter device with its pairing code, then lists the devices it
+   * brought. A new device's printed QR code (Bluetooth) is paired by the hub
+   * over Bluetooth and given the property's private Wi-Fi; a code shared from
+   * the device's own app is used over the network only.
+   */
+  async commission(code, { bluetooth = false } = {}) {
     const entries = await this.ha.configEntries();
     const matter = (Array.isArray(entries) ? entries : []).find((entry) => entry?.domain === "matter" && entry.state === "loaded");
     if (!matter) throw new Error("Matter is not set up on this hub yet");
+    if (bluetooth) {
+      const wifi = this.store?.matterWifi;
+      if (!wifi) throw new Error("no Wi-Fi for new devices");
+      await this.ha.matterSetWifi(wifi.ssid, wifi.password);
+    }
     const before = new Set((await this.ha.registryDevices()).map((device) => device.id));
-    await this.ha.matterCommission(code, { timeoutMs: MATTER_COMMISSION_TIMEOUT_MS });
+    await this.ha.matterCommission(code, { timeoutMs: MATTER_COMMISSION_TIMEOUT_MS, networkOnly: !bluetooth });
     let devices = [];
     for (let attempt = 0; attempt < 10 && devices.length === 0; attempt += 1) {
       if (attempt > 0) await this.sleep(1000);
@@ -301,9 +318,12 @@ export class HubSetup {
           }
           const code = normalizeMatterCode(input?.code);
           if (!code.ok) return fail(code.reason);
-          const run = this.commission(code.code)
+          // A QR code that offers Bluetooth is a new device: the hub pairs it itself.
+          const bluetooth = code.kind === "qr" && code.bluetooth;
+          if (bluetooth && !this.store?.matterWifi) return fail(matterError(new Error("no Wi-Fi for new devices")));
+          const run = this.commission(code.code, { bluetooth })
             .then((result) => ok(result))
-            .catch((error) => fail(matterError(error)))
+            .catch((error) => fail(matterError(error, { bluetooth })))
             .finally(() => {
               this.commissioning = null;
               this.refreshedAt = 0;
@@ -313,6 +333,28 @@ export class HubSetup {
           if (!this.deliverLater) return await run;
           run.then((result) => this.deliverLater(result));
           return null;
+        }
+        case "matter_wifi": {
+          // The private Wi-Fi new Matter devices join: kept on this hub only (StayBeam
+          // erased its sealed copy when the hub took it) and given to Home Assistant's
+          // Matter now and before each new device.
+          if (!this.store?.setMatterWifi) return fail("This hub cannot keep the Wi-Fi for new devices.");
+          let input;
+          try {
+            input = openInput(key, request.id, p.sealed);
+          } catch {
+            return fail("refused: sealed input could not be opened");
+          }
+          const wifi = validateMatterWifi(input);
+          if (!wifi.ok) return fail(wifi.reason);
+          const entries = await this.ha.configEntries();
+          if (!(Array.isArray(entries) ? entries : []).some((entry) => entry?.domain === "matter" && entry.state === "loaded")) {
+            return fail("Matter is not set up on this hub yet. Add Matter first.");
+          }
+          await this.ha.matterSetWifi(wifi.ssid, wifi.password);
+          this.store.setMatterWifi({ ssid: wifi.ssid, password: wifi.password });
+          this.logger.info?.("[staybeam-hub] Wi-Fi for new Matter devices saved on this hub (from StayBeam).");
+          return ok({ type: "wifi_set", domain: "matter", brand: SETUP_BRANDS.matter.name, title: "Wi-Fi for new devices saved on the hub" });
         }
         case "hub_update": {
           const app = this.appStatus?.() ?? null;

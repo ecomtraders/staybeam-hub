@@ -1,6 +1,7 @@
-// The hub's own persistent state: its StayBeam credentials and the ids of
-// commands it already executed (replay protection across restarts).
-// File mode 0600; written atomically. Never logged.
+// The hub's own persistent state: its StayBeam credentials, the ids of
+// commands it already executed (replay protection across restarts) and the
+// private Wi-Fi new Matter devices join (given once from StayBeam, kept only
+// here). File mode 0600; written atomically. Never logged.
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -10,11 +11,11 @@ export class FileStore {
   constructor(dir) {
     this.dir = dir;
     this.file = join(dir, "staybeam-hub.json");
-    this.data = { credentials: null, seen: {} };
+    this.data = { credentials: null, seen: {}, matterWifi: null };
     if (existsSync(this.file)) {
       try {
         const parsed = JSON.parse(readFileSync(this.file, "utf8"));
-        this.data = { credentials: parsed.credentials ?? null, seen: parsed.seen ?? {} };
+        this.data = { credentials: parsed.credentials ?? null, seen: parsed.seen ?? {}, matterWifi: parsed.matterWifi ?? null };
       } catch {
         // A damaged file means re-enrollment; never crash on it.
       }
@@ -47,6 +48,16 @@ export class FileStore {
     this.save();
   }
 
+  /** { ssid, password } or null. */
+  get matterWifi() {
+    return this.data.matterWifi;
+  }
+
+  setMatterWifi(wifi) {
+    this.data.matterWifi = wifi;
+    this.save();
+  }
+
   save() {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const tmp = `${this.file}.tmp`;
@@ -58,7 +69,7 @@ export class FileStore {
 
 export class MemoryStore {
   constructor() {
-    this.data = { credentials: null, seen: {} };
+    this.data = { credentials: null, seen: {}, matterWifi: null };
   }
   get credentials() {
     return this.data.credentials;
@@ -71,5 +82,11 @@ export class MemoryStore {
   }
   markSeen(id, expiresAt) {
     this.data.seen[id] = expiresAt;
+  }
+  get matterWifi() {
+    return this.data.matterWifi;
+  }
+  setMatterWifi(wifi) {
+    this.data.matterWifi = wifi;
   }
 }

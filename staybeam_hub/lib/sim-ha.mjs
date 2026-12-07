@@ -7,11 +7,15 @@
 // locks are never operated without approval.
 
 /** The StayBeam Hub app version the simulated Supervisor reports as installed. */
-export const SIM_APP_VERSION = "0.3.0";
+export const SIM_APP_VERSION = "0.3.1";
 /** A pairing code the simulated Matter app accepts (a Tapo S505 switch). */
 export const SIM_MATTER_CODE = "3497-011-2332";
 /** A well-formed pairing code whose device no longer listens (its pairing window closed). */
 export const SIM_MATTER_CLOSED_CODE = "00000000005";
+/** The QR code printed on a new (never set up) switch: it offers Bluetooth only. */
+export const SIM_MATTER_NEW_QR = "MT:292K18O614IPH13SH10";
+/** The QR code a device's own app shows when sharing it (already on the network). */
+export const SIM_MATTER_SHARED_QR = "MT:292K1E.H14IPH13SH10";
 
 const AREAS = [
   { area_id: "living_room", name: "Living room" },
@@ -227,8 +231,9 @@ export class SimulatedHomeAssistant {
         ]),
         permits: [],
         inputs: [],
-        // Matter pairing codes the simulated Matter app received.
+        // Matter pairing codes the simulated Matter app received, and the Wi-Fi name it was given.
         commissioned: [],
+        wifi: null,
       };
     }
     return this.setupSim;
@@ -330,11 +335,23 @@ export class SimulatedHomeAssistant {
     return this.flowResult(flow);
   }
 
-  /** Simulated Matter commissioning: the right code brings a Tapo S505 switch. */
-  async matterCommission(code) {
+  /** The Wi-Fi a new Matter device gets when paired over Bluetooth (only its name is kept here). */
+  async matterSetWifi(ssid, password) {
+    if (!this.setupState().entries.some((entry) => entry.domain === "matter" && entry.state === "loaded")) throw new Error("Matter is not set up");
+    if (typeof password !== "string" || password.length < 8) throw new Error("invalid Wi-Fi password");
+    this.setupState().wifi = ssid;
+    return null;
+  }
+
+  /**
+   * Simulated Matter commissioning: the right code brings a Tapo S505 switch.
+   * Over Bluetooth (a new device's QR code) it needs the Wi-Fi first.
+   */
+  async matterCommission(code, { networkOnly = true } = {}) {
     const sim = this.setupState();
     if (!sim.entries.some((entry) => entry.domain === "matter" && entry.state === "loaded")) throw new Error("Matter is not set up");
-    sim.commissioned.push(code);
+    sim.commissioned.push(networkOnly ? code : `bluetooth:${code}`);
+    if (!networkOnly && !sim.wifi) throw new Error("Commissioning failed: no Wi-Fi credentials set");
     if (code === SIM_MATTER_CLOSED_CODE) throw new Error("Commission with code failed for node 0.");
     const n = sim.commissioned.length;
     this.addSimDevice({ deviceId: `simdevicematter${String(n).padStart(4, "0")}`, name: "Smart Wi-Fi Light Switch", entityId: `switch.tapo_s505_${n}`, platform: "matter", entryId: "simentrymatter01", state: "off", attributes: {} });

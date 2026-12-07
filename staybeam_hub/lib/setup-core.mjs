@@ -37,47 +37,19 @@ export const SETUP_BRANDS = Object.freeze({
   broadlink: { name: "Broadlink", about: "Broadlink remotes and plugs" },
   reolink: { name: "Reolink", about: "Reolink cameras and doorbells (outdoor only in StayBeam)" },
   onvif: { name: "ONVIF camera", about: "Cameras that support ONVIF (outdoor only in StayBeam)" },
-  matter: { name: "Matter", about: "Matter switches, plugs and lights (e.g. Tapo S505), added with the pairing code from their app" },
+  matter: { name: "Matter", about: "Matter switches, plugs and lights (e.g. Tapo S505): scan their Matter QR code or type their pairing code" },
 });
 
-export const SETUP_KINDS = Object.freeze(["flow_start", "flow_show", "flow_step", "flow_abort", "flow_ignore", "unignore", "zigbee_permit", "set_area", "matter_commission", "hub_update"]);
+export const SETUP_KINDS = Object.freeze(["flow_start", "flow_show", "flow_step", "flow_abort", "flow_ignore", "unignore", "zigbee_permit", "set_area", "matter_commission", "matter_wifi", "hub_update"]);
 
 /** First companion version that adds Matter devices and updates itself from StayBeam. */
 export const MATTER_COMPANION_VERSION = "0.3.0";
+/** First companion version that pairs new Matter devices over Bluetooth (keeps the Wi-Fi for them). */
+export const MATTER_BLUETOOTH_COMPANION_VERSION = "0.3.1";
 
-// ------------------------------------------------------ Matter pairing codes
-// Verhoeff check digit (the last digit of a Matter manual pairing code).
-const VERHOEFF_D = [
-  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 2, 3, 4, 0, 6, 7, 8, 9, 5], [2, 3, 4, 0, 1, 7, 8, 9, 5, 6], [3, 4, 0, 1, 2, 8, 9, 5, 6, 7], [4, 0, 1, 2, 3, 9, 5, 6, 7, 8],
-  [5, 9, 8, 7, 6, 0, 4, 3, 2, 1], [6, 5, 9, 8, 7, 1, 0, 4, 3, 2], [7, 6, 5, 9, 8, 2, 1, 0, 4, 3], [8, 7, 6, 5, 9, 3, 2, 1, 0, 4], [9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
-];
-const VERHOEFF_P = [
-  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 5, 7, 6, 2, 8, 3, 0, 9, 4], [5, 8, 0, 3, 7, 9, 6, 1, 4, 2], [8, 9, 1, 6, 0, 4, 3, 5, 2, 7],
-  [9, 4, 5, 3, 1, 2, 6, 8, 7, 0], [4, 2, 8, 6, 5, 7, 3, 9, 0, 1], [2, 7, 9, 3, 8, 0, 6, 4, 1, 5], [7, 0, 4, 6, 9, 1, 3, 2, 5, 8],
-];
+// Matter pairing codes (shared with the browser; see matter-code.mjs).
+export { decodeMatterQr, encodeMatterQr, normalizeMatterCode, validateMatterWifi, verhoeffValid } from "./matter-code.mjs";
 
-export function verhoeffValid(digits) {
-  let check = 0;
-  const reversed = [...digits].reverse();
-  for (let i = 0; i < reversed.length; i += 1) check = VERHOEFF_D[check][VERHOEFF_P[i % 8][Number(reversed[i])]];
-  return check === 0;
-}
-
-/**
- * A Matter pairing code as the owner typed it: the 11- or 21-digit manual
- * code (spaces and dashes allowed, check digit verified) or the text of the
- * QR code ("MT:…"). Returns the code to give Home Assistant.
- */
-export function normalizeMatterCode(raw) {
-  if (typeof raw !== "string") return { ok: false, reason: "Enter the pairing code." };
-  const value = raw.trim();
-  if (/^MT:[0-9A-Z.-]{19,200}$/.test(value)) return { ok: true, code: value };
-  const digits = value.replace(/[\s-]/g, "");
-  if (!/^\d+$/.test(digits)) return { ok: false, reason: "A pairing code has only digits (or starts with MT: for a QR code)." };
-  if (digits.length !== 11 && digits.length !== 21) return { ok: false, reason: "A pairing code has 11 digits (or 21 for some devices)." };
-  if (!verhoeffValid(digits)) return { ok: false, reason: "That code doesn't look right. Check the digits and try again." };
-  return { ok: true, code: digits };
-}
 export const ENTRY_ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
 /** Discovery sources whose flows StayBeam lists under "Discovered". */
 export const DISCOVERY_SOURCES = Object.freeze(["zeroconf", "ssdp", "dhcp", "usb", "bluetooth", "homekit", "discovery", "integration_discovery", "hassio", "mqtt"]);
@@ -113,6 +85,11 @@ export function supportsSetup(companionVersion) {
 /** True when a companion version adds Matter devices and updates itself from StayBeam. */
 export function supportsMatter(companionVersion) {
   return versionAtLeast(companionVersion, MATTER_COMPANION_VERSION);
+}
+
+/** True when a companion version pairs new Matter devices over Bluetooth (their printed QR code). */
+export function supportsMatterBluetooth(companionVersion) {
+  return versionAtLeast(companionVersion, MATTER_BLUETOOTH_COMPANION_VERSION);
 }
 
 // ------------------------------------------------------------- signing
@@ -225,6 +202,8 @@ export function validateSetupParams(kind, params) {
     }
     case "matter_commission":
       return p.sealed && typeof p.sealed === "object" && Object.keys(p).length === 1 ? { ok: true } : { ok: false, reason: "invalid pairing request" };
+    case "matter_wifi":
+      return p.sealed && typeof p.sealed === "object" && Object.keys(p).length === 1 ? { ok: true } : { ok: false, reason: "invalid Wi-Fi request" };
     case "hub_update":
       return Object.keys(p).length === 0 ? { ok: true } : { ok: false, reason: "invalid update request" };
     default:
@@ -430,7 +409,7 @@ export function describeFlow(raw, { domain, resources = null, brand = null } = {
   }
 }
 
-const RESULT_TYPES = new Set(["form", "menu", "create_entry", "abort", "progress", "unsupported", "aborted", "ignored", "unignored", "pairing", "area_set", "commissioned", "updating"]);
+const RESULT_TYPES = new Set(["form", "menu", "create_entry", "abort", "progress", "unsupported", "aborted", "ignored", "unignored", "pairing", "area_set", "commissioned", "updating", "wifi_set"]);
 const VERSION_PATTERN = /^[0-9][0-9A-Za-z.+-]{0,30}$/;
 const FIELD_KINDS = new Set(["text", "password", "number", "boolean", "select", "multi_select", "constant"]);
 
@@ -522,7 +501,8 @@ export function cleanSetupInfo(raw) {
       pairingUntil: Number.isFinite(raw.zigbee?.pairingUntil) ? raw.zigbee.pairingUntil : null,
     },
     // Matter is set up on this hub (Home Assistant's Matter integration and its app).
-    matter: { ready: raw.matter?.ready === true, adding: raw.matter?.adding === true },
+    // wifi: the hub holds the private Wi-Fi new Matter devices join (never sent back).
+    matter: { ready: raw.matter?.ready === true, adding: raw.matter?.adding === true, wifi: raw.matter?.wifi === true },
     // The StayBeam Hub app itself: installed and newest version (Home Assistant's update entity).
     app: {
       installed: typeof raw.app?.installed === "string" && VERSION_PATTERN.test(raw.app.installed) ? raw.app.installed : null,
