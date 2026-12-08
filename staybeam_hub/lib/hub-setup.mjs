@@ -32,10 +32,18 @@ function matterError(error, { bluetooth = false } = {}) {
   const message = error instanceof Error ? error.message : String(error ?? "error");
   if (/not set up/i.test(message)) return "Matter is not set up on this hub yet. Add Matter first.";
   if (/no wi-?fi/i.test(message)) return "Enter the private Wi-Fi for new devices first (Matter, Wi-Fi for new devices).";
+  // Matter checks a device's certificate (attestation) before adding it. This
+  // has been seen with some Google Nest thermostats shared from Google Home;
+  // StayBeam never turns the check off.
+  if (/attestation|\bPAA\b|\bPAI\b|certificate/i.test(message)) {
+    return "Matter could not verify this device's certificate, so the hub did not add it. StayBeam does not skip this security check. Make sure Home Assistant and its Matter Server app are up to date, then try again with a new code.";
+  }
   if (bluetooth) {
     return "The hub could not pair the new device over Bluetooth. Keep the hub within about 10 m of the device, make sure it is new or reset (its light blinking), and try again.";
   }
-  if (/timed out/i.test(message)) return "The device did not answer in time. Generate a new code in its app (codes last about 10 minutes) and try again.";
+  if (/timed out/i.test(message)) {
+    return "The device did not answer in time. Make a new code in its app and use it right away (Google Home's codes last only a few minutes, others about 10), and check that the device is on the same private Wi-Fi as the hub.";
+  }
   return `Home Assistant could not add the device: ${message}`.replace(/[^\w .:,()'/%-]/g, "").slice(0, 200);
 }
 

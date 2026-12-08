@@ -36,6 +36,12 @@ That Wi-Fi is kept only in this app's storage. For Bluetooth pairing, turn on
 the Matter Server app's **ble_proxy** option (it uses Home Assistant's
 Bluetooth).
 
+Google Nest thermostats with Matter (Nest Thermostat 2020, Nest Learning
+Thermostat 4th gen) are shared from the Google Home app with a pairing code
+and stay in Google Home too. In Heat·Cool mode this app (0.3.4+) sets their
+heat and cool set points together. If Matter cannot verify a device's
+certificate, the device is not added; this app never skips that check.
+
 ## Health and backups
 
 StayBeam shows this hub's health: versions, storage, Bluetooth, devices that

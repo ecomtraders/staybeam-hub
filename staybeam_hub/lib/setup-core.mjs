@@ -37,7 +37,7 @@ export const SETUP_BRANDS = Object.freeze({
   broadlink: { name: "Broadlink", about: "Broadlink remotes and plugs" },
   reolink: { name: "Reolink", about: "Reolink cameras and doorbells (outdoor only in StayBeam)" },
   onvif: { name: "ONVIF camera", about: "Cameras that support ONVIF (outdoor only in StayBeam)" },
-  matter: { name: "Matter", about: "Matter switches, plugs and lights (e.g. Tapo S505): scan their Matter QR code or type their pairing code" },
+  matter: { name: "Matter", about: "Matter switches, plugs, lights and thermostats (e.g. Tapo S505, Google Nest): scan their Matter QR code or type their pairing code" },
 });
 
 export const SETUP_KINDS = Object.freeze(["flow_start", "flow_show", "flow_step", "flow_abort", "flow_ignore", "unignore", "zigbee_permit", "set_area", "matter_commission", "matter_wifi", "hub_update", "backup_enable", "backup_now"]);
@@ -48,6 +48,8 @@ export const MATTER_COMPANION_VERSION = "0.3.0";
 export const MATTER_BLUETOOTH_COMPANION_VERSION = "0.3.1";
 /** First companion version that reports its health and turns on and runs backups. */
 export const HEALTH_COMPANION_VERSION = "0.3.2";
+/** First companion version that sets both set points of a Heat·Cool thermostat (e.g. Google Nest over Matter). */
+export const CLIMATE_RANGE_COMPANION_VERSION = "0.3.4";
 
 // Matter pairing codes (shared with the browser; see matter-code.mjs).
 export { decodeMatterQr, encodeMatterQr, normalizeMatterCode, validateMatterWifi, verhoeffValid } from "./matter-code.mjs";
@@ -97,6 +99,11 @@ export function supportsMatterBluetooth(companionVersion) {
 /** True when a companion version reports its health and runs backups from StayBeam. */
 export function supportsHubHealth(companionVersion) {
   return versionAtLeast(companionVersion, HEALTH_COMPANION_VERSION);
+}
+
+/** True when a companion version sets both set points of a Heat·Cool thermostat (set_temperature_range). */
+export function supportsClimateRange(companionVersion) {
+  return versionAtLeast(companionVersion, CLIMATE_RANGE_COMPANION_VERSION);
 }
 
 // ------------------------------------------------------------- signing

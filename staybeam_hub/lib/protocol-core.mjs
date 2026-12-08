@@ -189,6 +189,9 @@ export function serviceFor(domain, action, params = {}) {
     },
     climate: {
       set_temperature: () => ({ service: "set_temperature", data: { temperature: p.temperature } }),
+      // Heat·Cool (two set points, e.g. a Nest thermostat over Matter): Home
+      // Assistant's own set_temperature with the low (heat) and high (cool) values.
+      set_temperature_range: () => ({ service: "set_temperature", data: { target_temp_low: p.target_temp_low, target_temp_high: p.target_temp_high } }),
       set_hvac_mode: () => ({ service: "set_hvac_mode", data: { hvac_mode: p.hvac_mode } }),
       turn_on: () => ({ service: "turn_on", data: {} }),
       turn_off: () => ({ service: "turn_off", data: {} }),

@@ -24,7 +24,7 @@ import { buildInventory, domainOf, inventoryHash, stateUpdate } from "./inventor
 import { HubSetup } from "./hub-setup.mjs";
 import { HubHealth } from "./hub-health.mjs";
 
-export const COMPANION_VERSION = "0.3.3";
+export const COMPANION_VERSION = "0.3.4";
 /** At most this often, the hub asks Home Assistant for this app's missing update entity. */
 const APP_ENTITY_REFRESH_MS = 6 * 3600_000;
 /** Home Assistant's name for this app (its update entity carries it as "title"). */
@@ -507,6 +507,10 @@ function invalidParams(action, params) {
       return pct(params.percentage) ? null : "percentage out of range";
     case "set_temperature":
       return typeof params.temperature === "number" && params.temperature > -50 && params.temperature < 250 ? null : "temperature out of range";
+    case "set_temperature_range": {
+      const ok = (value) => typeof value === "number" && Number.isFinite(value) && value > -50 && value < 250;
+      return ok(params.target_temp_low) && ok(params.target_temp_high) && params.target_temp_low < params.target_temp_high ? null : "temperature range out of range";
+    }
     case "set_hvac_mode":
       return typeof params.hvac_mode === "string" && /^[a-z_]{1,20}$/.test(params.hvac_mode) ? null : "invalid mode";
     default:

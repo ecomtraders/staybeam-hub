@@ -7,7 +7,7 @@
 // locks are never operated without approval.
 
 /** The StayBeam Hub app version the simulated Supervisor reports as installed. */
-export const SIM_APP_VERSION = "0.3.3";
+export const SIM_APP_VERSION = "0.3.4";
 /** This app in the simulated Supervisor (as installed from the StayBeam Hub repository). */
 export const SIM_APP_SLUG = "e2df96a7_staybeam_hub";
 /** A pairing code the simulated Matter app accepts (a Tapo S505 switch). */
@@ -302,6 +302,11 @@ export class SimulatedHomeAssistant {
       case "fan.set_percentage":
         return set(data.percentage > 0 ? "on" : "off", { percentage: data.percentage });
       case "climate.set_temperature":
+        // Heat·Cool thermostats take the low (heat) and high (cool) set points.
+        if (data.target_temp_low !== undefined || data.target_temp_high !== undefined) {
+          return set(row.state, { target_temp_low: data.target_temp_low, target_temp_high: data.target_temp_high });
+        }
+        return set(row.state, { temperature: data.temperature });
       case "water_heater.set_temperature":
         return set(row.state, { temperature: data.temperature });
       case "climate.set_hvac_mode":

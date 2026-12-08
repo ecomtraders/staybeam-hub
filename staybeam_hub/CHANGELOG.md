@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.4
+
+- Thermostats in Heat·Cool mode (two set points, e.g. a Google Nest
+  thermostat added over Matter): StayBeam can now set the heat and the cool
+  set point together (Home Assistant's `climate.set_temperature` with
+  `target_temp_low` and `target_temp_high`). Older versions only set one
+  value, which a Matter thermostat in Heat·Cool applies to its heating set
+  point.
+- Adding a Matter device: when Matter cannot verify the device's certificate
+  (attestation), the owner is told so in plain words; the check is never
+  skipped. The "code expired" hint now mentions that Google Home's codes last
+  only a few minutes.
+
 ## 0.3.3
 
 - Hub health on Home Assistant OS: versions, OS and storage now come from
